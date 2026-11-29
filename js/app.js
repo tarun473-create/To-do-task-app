@@ -4,8 +4,20 @@
   const { $, $$, esc, ui: U } = T;
   const D = () => T.store.data;
 
+  /* Team members (employees) get a short, plain menu; managers and admins get the full one. */
+  const NAV_EMPLOYEE = [
+    { section: 'My work' },
+    { id: 'home', label: 'My Work', ico: '🏠' },
+    { id: 'tasks', q: { preset: 'my' }, label: 'My Tasks', ico: '☑', count: me => D().tasks.filter(t => t.ownerId === me.id && T.isOpen(t) && t.status !== 'pending_review').length, countCls: 'muted' },
+    { id: 'tasks', q: { preset: 'approvals' }, label: 'Approvals for Me', ico: '✓', show: me => T.visibleTasks(me).some(t => (t.approvals || []).some(a => a.approverId === me.id) || t.reviewerId === me.id && t.ownerId !== me.id), count: me => T.visibleTasks(me).filter(t => !t.archived && T.waitingOnMe(t, me)).length },
+    { id: 'calendar', label: 'Calendar', ico: '📅' },
+    { section: 'Me' },
+    { id: 'kpi', label: 'My Performance', ico: '📈' },
+    { id: 'close', label: 'Month-end Close', ico: '📘', show: me => T.closePlanner(me) || D().tasks.some(t => t.closeRef && T.canView(me, t)) || T.closeItems().some(i => i.active && i.assignerId === me.id) }
+  ];
   const NAV = [
     { section: 'Overview' },
+    { id: 'home', label: 'My Work', ico: '🏠' },
     { id: 'dashboard', label: 'Management Dashboard', ico: '◧' },
     { id: 'tasks', q: { preset: 'my' }, label: 'My Tasks', ico: '☑', count: me => D().tasks.filter(t => t.ownerId === me.id && T.isOpen(t) && t.status !== 'pending_review').length, countCls: 'muted' },
     { id: 'tasks', q: { preset: 'assigned' }, label: 'Assigned by Me', ico: '➚', roles: ['super_admin', 'dept_head', 'manager'] },
@@ -49,7 +61,8 @@
       let { path, q } = parse(); const me = this.me();
       let openId = null;
       if (path.startsWith('task/')) { openId = decodeURIComponent(path.slice(5)); path = 'tasks'; }
-      const view = T.views[path] || T.views.dashboard;
+      if (me.role === 'employee' && path === 'dashboard') path = 'home';
+      const view = T.views[path] || T.views.home;
       const active = document.activeElement, activeF = active && active.dataset && active.dataset.f, caret = active && active.selectionStart;
       try { view(q, me); } catch (e) { console.error(e); $('#view').innerHTML = `<div class="card alert danger">Something went wrong rendering this page: ${esc(e.message)}</div>`; }
       if (activeF) { const el = $(`[data-f="${activeF}"]`); if (el && el.type !== 'date' && el.tagName === 'INPUT') { el.focus(); try { el.setSelectionRange(caret, caret); } catch (_) {} } }
@@ -69,7 +82,7 @@
     },
     renderNav(path, q) {
       const me = this.me();
-      $('#nav').innerHTML = NAV.filter(n => !n.roles || n.roles.includes(me.role)).map(n => {
+      $('#nav').innerHTML = (me.role === 'employee' ? NAV_EMPLOYEE : NAV).filter(n => (!n.roles || n.roles.includes(me.role)) && (!n.show || n.show(me))).map(n => {
         if (n.section) return `<div class="nav-section">${n.section}</div>`;
         const href = `#/${n.id}${n.q && Object.keys(n.q).length ? '?' + Object.entries(n.q).map(([k, v]) => `${k}=${v}`).join('&') : ''}`;
         const isActive = n.id === path && (!n.q || (n.q.preset || '') === (q.preset || ''));

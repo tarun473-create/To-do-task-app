@@ -119,6 +119,10 @@
   /* A Reporting Manager runs the departments they are in (or an explicit list in u.teams). */
   T.managerTeams = u => u.role === 'manager' ? ((Array.isArray(u.teams) && u.teams.length) ? u.teams : T.userDepts(u)) : [];
   T.canSeeAll = u => u.role === 'super_admin' || u.role === 'dept_head';
+  /* Month-end Close Planner: an extra access the Super Admin can give anyone. It adds only the month-end
+     close work: change the close checklist, plan and assign a month's close, move close due dates, and
+     follow every close task in the Month-end Close page. Their normal role is otherwise unchanged. */
+  T.closePlanner = u => !!u && (T.canSeeAll(u) || u.closePlanner === true);
   T.reportsTo = (emp, mgr) => emp && emp.managerId === mgr.id;
   /* Only the Super Admin sees every task. Everyone else sees: tasks they received, tasks they gave
      (assigned or delegated), tasks they review or approve, and tasks of the people who report to
@@ -140,7 +144,7 @@
     return (reps || T.reportees(u)).has(t.ownerId);
   };
   /* Can open the task: everything in scope, plus the other steps of a delegation chain they are part of. */
-  T.canView = (u, t) => T.inScope(u, t) || (!!u && !!t && T.chainMember(u, t));
+  T.canView = (u, t) => T.inScope(u, t) || (!!u && !!t && ((!!t.closeRef && T.closePlanner(u)) || T.chainMember(u, t)));
   T.canManage = (u, t) => {
     if (!u || !t) return false;
     if (T.canSeeAll(u)) return true;
@@ -242,6 +246,9 @@
 
   /* ---------------- task API ---------------- */
   const commit = () => T.store.save();
+  /* Set only while planClose / bulkChangeDeadline run, so the planner's extra rights apply to close tasks alone. */
+  let closeCtx = false;
+  const asCloseWork = fn => { const was = closeCtx; closeCtx = true; try { return fn(); } finally { closeCtx = was; } };
   /* When delegated work is closed, tell the person it came from that their task can move on. */
   function afterClose(actor, t) {
     const parent = t.parentId && T.task(t.parentId);
@@ -253,11 +260,12 @@
 
   T.api = {
     createTask(actor, input) {
-      if (!T.canCreate(actor)) deny('Only managers, department heads and administrators can create tasks.');
+      const planning = closeCtx && T.closePlanner(actor) && !!input.closeRef;
+      if (!planning && !T.canCreate(actor)) deny('Only managers, department heads and administrators can create tasks.');
       need(input.title && input.title.trim().length >= 3, 'Task title is required (min 3 characters).');
       const owner = T.user(input.ownerId);
       need(owner && owner.active, 'Select a valid assignee.');
-      need(T.assignableUsers(actor).some(u => u.id === owner.id), 'You can only assign tasks to members of your authorised teams.');
+      need(planning || T.assignableUsers(actor).some(u => u.id === owner.id), 'You can only assign tasks to members of your authorised teams.');
       need(Number.isFinite(input.dueAt), 'Due date and time are required.');
       const at = now();
       need(input.dueAt > at - 60e3 || input.allowPastDue, 'Due date/time must be in the future.');
@@ -267,7 +275,7 @@
       let finalOwner = owner, backupNote = '';
       if (owner.onLeave && owner.backupId) { finalOwner = T.user(owner.backupId); backupNote = ` (backup for ${owner.name}, on leave)`; }
       const approvals = T.cleanApprovals(input.approvals, finalOwner.id);
-      const onBehalf = input.assignedBy && input.assignedBy !== actor.id && T.canSeeAll(actor) && T.user(input.assignedBy) && T.user(input.assignedBy).active ? input.assignedBy : null;
+      const onBehalf = input.assignedBy && input.assignedBy !== actor.id && (T.canSeeAll(actor) || planning) && T.user(input.assignedBy) && T.user(input.assignedBy).active ? input.assignedBy : null;
       const assigner = onBehalf || actor.id;
       const t = {
         id: 'T360-' + String(d.seq++).padStart(4, '0'),
@@ -449,14 +457,14 @@
     /* ---------- Month-end close ---------- */
     /* Add or edit an activity on the month-end close checklist. */
     saveCloseItem(actor, input) {
-      if (!T.canSeeAll(actor)) deny('Only the Super Admin or Department Head can change the month-end close checklist.');
+      if (!T.closePlanner(actor)) deny('Only the Super Admin or a Month-end Close Planner can change the month-end close checklist.');
       const { item, created } = T.upsertCloseItem(input);
       audit(actor.id, 'close_checklist', null, `Close activity ${created ? 'added' : 'updated'}: ${item.sl}. ${item.title}`); commit(); return item;
     },
 
     /* Excel upload of the checklist: rows are matched to existing activities by Sl (or by name); new ones are added. */
     importCloseItems(actor, rows) {
-      if (!T.canSeeAll(actor)) deny('Only the Super Admin or Department Head can change the month-end close checklist.');
+      if (!T.closePlanner(actor)) deny('Only the Super Admin or a Month-end Close Planner can change the month-end close checklist.');
       need(Array.isArray(rows) && rows.length, 'The file has no activities.');
       need(rows.length <= 300, 'Up to 300 activities per upload.');
       rows.forEach((r, i) => need(r && String(r.title || '').trim().length >= 3, `Row ${i + 1}: activity name is required.`));
@@ -473,7 +481,7 @@
     /* Create one month's close tasks with the owners, due dates and approvers chosen for that month.
        rows: [{ itemId, ownerId, coOwners, dueAt, approverId }]. Activities already created for the month are skipped. */
     planClose(actor, period, rows, saveDefaults) {
-      const admin = T.canSeeAll(actor);
+      const admin = T.closePlanner(actor);
       need(/^\d{4}-(0[1-9]|1[0-2])$/.test(period || ''), 'Choose a valid close month.');
       need(Array.isArray(rows) && rows.length, 'Tick at least one activity.');
       const done = new Set(T.closeTasks(period).map(t => t.closeRef.itemId));
@@ -495,7 +503,7 @@
       pairs.forEach(([it, r]) => {
         const owner = T.user(r.ownerId);
         const assigner = r.assignerId && T.user(r.assignerId) && T.user(r.assignerId).active ? r.assignerId : (it.assignerId || actor.id);
-        const t = T._core.createTask(actor, {
+        const t = asCloseWork(() => T._core.createTask(actor, {
           title: `${it.title} — ${label} close`, assignedBy: assigner, reviewerId: assigner,
           description: `Month-end close for ${label} · Activity ${it.sl}${it.module ? ` · ${it.module}` : ''}${it.area ? ` / ${it.area}` : ''}${it.scheduleRequired ? ' · Schedule required: attach the schedule before submitting.' : ''}`,
           deptId: it.deptId || T.userDepts(owner)[0] || (D().departments[0] || {}).id, category: 'Month-end close', priority: 'high',
@@ -504,7 +512,7 @@
           checklist: it.scheduleRequired ? ['Prepare the schedule', 'Reconcile the schedule with the GL', 'Attach the schedule to this task'] : [],
           module: [it.module, it.area].filter(Boolean).join(' · '), scheduleRequired: it.scheduleRequired,
           closeRef: { period, itemId: it.id, sl: it.sl }
-        });
+        }));
         ids.push(t.id);
         if (saveDefaults) { it.ownerId = owner.id; it.coOwners = (r.coOwners || []).filter(id => id !== owner.id && T.user(id)); it.approverId = !r.approverId ? 'none' : r.approverId === T.mgrOf(owner.id) ? null : r.approverId; if (admin) it.assignerId = assigner; }
       });
@@ -516,13 +524,15 @@
     /* Super Admin / Department Head: move the due dates of several tasks at once (e.g. a month-end close).
        spec = { mode: 'set', dueAt } or { mode: 'shift', days } (working days, + later / - earlier). */
     bulkChangeDeadline(actor, ids, spec, reason, attribution) {
-      if (!T.canSeeAll(actor)) deny('Only the Super Admin or Department Head can change timelines in bulk.');
+      const planner = T.closePlanner(actor) && !T.canSeeAll(actor);
+      if (!T.canSeeAll(actor) && !planner) deny('Only the Super Admin or a Month-end Close Planner can change timelines in bulk.');
       need(Array.isArray(ids) && ids.length >= 1 && ids.length <= 100, 'Select between 1 and 100 tasks.');
       need(reason && String(reason).trim().length >= 5, 'A reason is required for a timeline change.');
       need(['employee', 'manager', 'external'].includes(attribution), 'Select who the change is attributable to.');
       need(spec && (spec.mode === 'set' || spec.mode === 'shift'), 'Choose a new date or a number of working days.');
       const plan = [...new Set(ids)].map(id => {
         const t = T.task(id); need(t, `Task ${id} not found.`);
+        if (planner) need(!!t.closeRef, `${t.id} is not a month-end close task. A Close Planner can move only close tasks.`);
         need(T.isOpen(t) && t.status !== 'pending_review', `${t.id} is already submitted or closed — its timeline cannot change.`);
         let due;
         if (spec.mode === 'set') { need(Number.isFinite(spec.dueAt), 'Choose the new due date.'); due = spec.dueAt; }
@@ -530,7 +540,7 @@
         need(due > now(), `${t.id}: the new due date ${T.fmt(due)} is already past.`);
         return [t, due];
       });
-      plan.forEach(([t, due]) => { if (due !== t.dueAt) T._core.changeDeadline(actor, t.id, due, reason, attribution); });
+      asCloseWork(() => plan.forEach(([t, due]) => { if (due !== t.dueAt) T._core.changeDeadline(actor, t.id, due, reason, attribution); }));
       const changed = plan.filter(([t, due]) => t.dueAt === due).length;
       audit(actor.id, 'timeline_changed', null, `Timeline changed for ${changed} task(s) (${spec.mode === 'set' ? `to ${T.fmt(spec.dueAt)}` : `${spec.days > 0 ? '+' : ''}${spec.days} working day(s)`}, ${attribution}-attributed): ${String(reason).trim()}`);
       commit();
@@ -629,7 +639,7 @@
     },
 
     changeDeadline(actor, id, newDue, reason, attribution) {
-      const t = T.task(id); if (!T.canManage(actor, t)) deny('Only managers can change deadlines.');
+      const t = T.task(id); if (!T.canManage(actor, t) && !(closeCtx && t && t.closeRef && T.closePlanner(actor))) deny('Only managers can change deadlines.');
       need(T.isOpen(t), 'Closed tasks cannot be re-dated.');
       need(Number.isFinite(newDue) && newDue > now(), 'New deadline must be in the future.');
       need(reason && reason.trim().length >= 5, 'A reason is required for a deadline change.');
@@ -757,8 +767,8 @@
       const d = D();
       if (u.email) need(!d.users.some(x => x.id !== u.id && x.email && x.email.toLowerCase() === u.email.toLowerCase()), 'Another user already has this email.');
       if (u.id) need(T.user(u.id), 'User not found.');
-      u = { id: u.id, name: u.name.trim(), email: (u.email || '').trim().toLowerCase(), role: u.role, deptId: depts[0] || null, depts, managerId: u.managerId || null, teams: u.role === 'manager' ? teams : [], ...(u.id ? { active: u.active !== false } : {}), ...(claudeId ? { claudeId } : {}) };
-      if (u.id) { const ex = T.user(u.id); Object.assign(ex, u); audit(actor.id, 'user', null, `User updated: ${u.name}`); }
+      u = { id: u.id, name: u.name.trim(), email: (u.email || '').trim().toLowerCase(), role: u.role, deptId: depts[0] || null, depts, managerId: u.managerId || null, teams: u.role === 'manager' ? teams : [], closePlanner: u.role !== 'super_admin' && u.role !== 'dept_head' && u.closePlanner === true, ...(u.id ? { active: u.active !== false } : {}), ...(claudeId ? { claudeId } : {}) };
+      if (u.id) { const ex = T.user(u.id); const was = !!ex.closePlanner; Object.assign(ex, u); audit(actor.id, 'user', null, `User updated: ${u.name}${was !== u.closePlanner ? (u.closePlanner ? ' · given Month-end Close Planner access' : ' · Month-end Close Planner access removed') : ''}`); }
       else { u.id = 'u' + (Math.max(...d.users.map(x => +x.id.slice(1))) + 1); u.active = true; u.onLeave = false; d.users.push(u); audit(actor.id, 'user', null, `User created: ${u.name} (${T.ROLES[u.role]})`); }
       commit(); return u;
     },

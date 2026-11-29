@@ -73,6 +73,109 @@
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
 
   /* ================= DASHBOARD ================= */
+  /* ---------- My Work: a simple, plain-language home for team members ---------- */
+  /* What the person should do next on one of their tasks, in everyday words. */
+  T.nextStep = (t, me) => {
+    if (!t || !me) return null;
+    const mine = t.ownerId === me.id;
+    if (T.waitingOnMe(t, me)) {
+      const a = T.currentApproval(t);
+      return { who: 'me', text: a ? `Approve or reject ${T.userName(t.ownerId)}’s work (${a.label}).` : t.parentId ? `${T.userName(t.ownerId)} has marked this done. Check it and mark it done.` : `${T.userName(t.ownerId)} has finished this. Review it and approve it.`, btn: 'Review', act: 'open' };
+    }
+    if (!mine || !T.isOpen(t)) return null;
+    const kids = T.openDelegations(t);
+    if (kids.length) {
+      const back = kids.find(k => k.status === 'pending_review');
+      return back ? { who: 'me', text: `${T.userName(back.ownerId)} has marked the delegated work done. Check it and mark it done.`, btn: 'Check it', act: 'open', id: back.id }
+        : { who: 'other', text: `You delegated this to ${kids.map(k => T.userName(k.ownerId)).join(', ')}. It comes back to you when they mark it done.` };
+    }
+    switch (t.status) {
+      case 'assigned': return { who: 'me', text: 'New task. Tap “Got it” to confirm you have seen it.', btn: '✓ Got it', act: 'ack' };
+      case 'acknowledged': return { who: 'me', text: 'Start working on it when you are ready.', btn: '▶ Start', act: 'start' };
+      case 'on_hold': return { who: 'me', text: 'On hold. Start again when you can continue.', btn: '▶ Resume', act: 'start' };
+      case 'in_approval': { const a = T.currentApproval(t); return { who: 'other', text: `Waiting for ${a ? T.userName(a.approverId) : 'the approver'} to approve your work. Nothing to do now.` }; }
+      case 'pending_review': return { who: 'other', text: `Done. Waiting for ${T.userName(t.reviewerId || t.createdBy)} to check it. Nothing to do now.` };
+      default: {
+        const sentBack = t.status === 'reopened' || (t.approvals || []).some(a => a.status === 'rejected');
+        if (T.hasApprovals(t) && !T.approvalsDone(t)) return { who: 'me', text: `${sentBack ? 'Sent back to you. Fix it, then ' : 'When your work is ready, '}send it for approval to ${T.userName(t.approvals.find(a => a.status !== 'approved').approverId)}.`, btn: '➜ Send for approval', act: 'open' };
+        if (t.scheduleRequired && !(t.attachments || []).length) return { who: 'me', text: 'Attach the schedule file, then mark it done.', btn: '📎 Attach', act: 'open' };
+        return { who: 'me', text: `${sentBack ? 'Sent back to you — see the comments, fix it, then ' : 'When finished, '}${T.selfReviewed(t) ? 'mark it complete.' : `mark it done. It goes to ${T.userName(t.reviewerId || t.createdBy)}.`}`, btn: T.selfReviewed(t) ? '✓ Complete' : '✓ Mark done', act: 'open' };
+      }
+    }
+  };
+
+  V.home = (f, me) => {
+    const now = Date.now(), endToday = T.istToEpoch(T.istDateStr(now), '23:59'), week = now + 7 * T.DAY;
+    const mine = D().tasks.filter(t => !t.archived && t.ownerId === me.id);
+    const open = mine.filter(T.isOpen);
+    const approvals = T.visibleTasks(me).filter(t => !t.archived && T.isOpen(t) && T.waitingOnMe(t, me));
+    const waitingOthers = open.filter(t => { const n = T.nextStep(t, me); return n && n.who === 'other'; });
+    const todo = open.filter(t => !waitingOthers.includes(t));
+    const isNew = t => t.status === 'assigned';
+    const sentBack = t => t.status === 'reopened' || (t.approvals || []).some(a => a.status === 'rejected') && t.status === 'in_progress';
+    const groups = [
+      { key: 'new', title: 'New for you', hint: 'Confirm you have seen these', list: todo.filter(isNew) },
+      { key: 'late', title: 'Late', hint: 'Past the due date — finish these first', tone: 'danger', list: todo.filter(t => !isNew(t) && T.isOverdue(t)) },
+      { key: 'back', title: 'Sent back to you', hint: 'Someone asked for changes', tone: 'warn', list: todo.filter(t => !isNew(t) && !T.isOverdue(t) && sentBack(t)) },
+      { key: 'today', title: 'Due today', list: todo.filter(t => !isNew(t) && !T.isOverdue(t) && !sentBack(t) && t.dueAt <= endToday) },
+      { key: 'week', title: 'Due in the next 7 days', list: todo.filter(t => !isNew(t) && !T.isOverdue(t) && !sentBack(t) && t.dueAt > endToday && t.dueAt <= week) },
+      { key: 'later', title: 'Later', list: todo.filter(t => !isNew(t) && !T.isOverdue(t) && !sentBack(t) && t.dueAt > week) }
+    ];
+    const recent = mine.filter(t => t.status === 'completed' && t.completedAt > now - 14 * T.DAY).sort((a, b) => b.completedAt - a.completedAt).slice(0, 5);
+    const hour = +new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(now);
+    const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    const actionCount = todo.length + approvals.length;
+    const lateN = open.filter(t => T.isOverdue(t)).length, todayN = open.filter(t => !T.isOverdue(t) && t.dueAt <= endToday).length;
+    const dueText = t => {
+      const late = T.isOverdue(t);
+      const cls = late ? 'danger' : t.dueAt <= endToday ? 'warn' : 'muted';
+      return `<span class="mw-due ${cls}">${late ? `Late by ${T.rel(t.dueAt).replace(' ago', '')}` : t.dueAt <= endToday ? `Due today, ${T.istTimeStr(t.dueAt)}` : `Due ${T.fmtDate(t.dueAt)} (${T.rel(t.dueAt)})`}</span>`;
+    };
+    const card = (t, step) => {
+      step = step || T.nextStep(t, me) || {};
+      const from = t.ownerId === me.id ? `From ${esc(T.userName(t.createdBy))}` : `From ${esc(T.userName(t.ownerId))}`;
+      return `<div class="mw-card" data-task="${t.id}">
+        <div class="mw-main">
+          <div class="mw-title">${esc(t.title)}</div>
+          <div class="mw-meta">${dueText(t)} · ${from}${t.priority === 'critical' || t.priority === 'high' ? ` · ${U.priority(t.priority)}` : ''}</div>
+          ${step.text ? `<div class="mw-next ${step.who === 'other' ? 'wait' : ''}">${step.who === 'other' ? '⏳' : '👉'} ${esc(step.text)}</div>` : ''}
+        </div>
+        ${step.btn ? `<button class="btn ${step.act === 'open' ? '' : 'primary'} mw-btn" data-mw="${step.act}" data-id="${step.id || t.id}">${esc(step.btn)}</button>` : ''}
+      </div>`;
+    };
+    const section = (title, list, hint, tone, render) => list.length ? `<section class="mw-sec">
+        <h2 class="mw-h ${tone || ''}">${esc(title)} <span class="mw-count">${list.length}</span></h2>${hint ? `<div class="mw-hint">${esc(hint)}</div>` : ''}
+        ${list.sort((a, b) => a.dueAt - b.dueAt).map(t => (render || card)(t)).join('')}</section>` : '';
+
+    $('#view').innerHTML = `<div class="mywork">
+      <div class="mw-hello">
+        <h1>${hello}, ${esc(me.name.split(' ')[0])}</h1>
+        <p>${actionCount ? `You have <b>${actionCount}</b> thing${actionCount > 1 ? 's' : ''} to do.` : 'You are all caught up. 🎉'}${waitingOthers.length ? ` ${waitingOthers.length} task${waitingOthers.length > 1 ? 's are' : ' is'} with someone else.` : ''}</p>
+      </div>
+      <div class="mw-stats">
+        <a class="mw-stat" href="#/tasks?preset=my"><b>${open.length}</b><span>Open tasks</span></a>
+        <a class="mw-stat ${lateN ? 'danger' : ''}" href="#/tasks?preset=overdue"><b>${lateN}</b><span>Late</span></a>
+        <a class="mw-stat ${todayN ? 'warn' : ''}" href="#/calendar"><b>${todayN}</b><span>Due today</span></a>
+        <a class="mw-stat" href="#/kpi"><b>${(() => { const k = T.computeKpi(me.id, T.monthRange(0).from, T.monthRange(0).to); return k.score == null ? '—' : Math.round(k.score); })()}</b><span>My score this month</span></a>
+      </div>
+      <details class="mw-how" ${mine.length ? '' : 'open'}><summary>How a task works</summary>
+        <ol><li><b>Got it</b> — confirm you have seen the task.</li><li><b>Start</b> and do the work. Add comments or files on the task if needed.</li><li>If it needs approval, <b>Send for approval</b> and wait.</li><li><b>Mark done</b> — it goes to the person who gave it to you to check. If they send it back, fix it and mark done again.</li><li>Need help from someone? Open the task and use <b>⤷ Delegate</b>; it comes back to you when they are done.</li></ol></details>
+      ${section('Approvals waiting for you', approvals, 'Check these so your colleagues can continue', 'primary')}
+      ${groups.map(g => section(g.title, g.list, g.hint, g.tone)).join('')}
+      ${section('With someone else', waitingOthers, 'Nothing to do now — shown so you can follow them', 'muted')}
+      ${!open.length && !approvals.length ? `<div class="card mw-empty">No open tasks. New tasks will appear here, and you will see a 🔔 notification.</div>` : ''}
+      ${recent.length ? `<section class="mw-sec"><h2 class="mw-h muted">Done recently</h2>${recent.map(t => `<div class="mw-card done" data-task="${t.id}"><div class="mw-main"><div class="mw-title">✓ ${esc(t.title)}</div><div class="mw-meta">Completed ${T.fmt(t.completedAt)}</div></div></div>`).join('')}</section>` : ''}
+    </div>`;
+    const V_ = $('#view');
+    $$('.mw-card', V_).forEach(c => c.onclick = e => { if (e.target.closest('[data-mw]')) return; U.openTask(c.dataset.task); });
+    $$('[data-mw]', V_).forEach(b => b.onclick = () => {
+      const id = b.dataset.id;
+      if (b.dataset.mw === 'ack') return U.act(() => T.api.acknowledge(me, id), 'Thanks — marked as seen').then(ok => ok && T.app.refresh());
+      if (b.dataset.mw === 'start') return U.act(() => T.api.setStatus(me, id, 'in_progress'), 'Started').then(ok => ok && T.app.refresh());
+      U.openTask(id);
+    });
+  };
+
   V.dashboard = (f, me) => {
     const all = T.filterTasks(T.visibleTasks(me), { ...f, preset: '' }, me);
     const live = all.filter(t => t.status !== 'cancelled');
@@ -331,7 +434,7 @@
       </tbody></table></div></div>
       ${admin && T.isShared() ? '<div id="tm-requests"></div>' : ''}
       ${(T.isShared() || T.isServer()) && admin ? `<div class="card" style="padding:0;margin-bottom:16px"><div class="card-head" style="padding:14px 16px 0"><h2>Sign-in status</h2><span class="small muted">${T.isServer() ? 'Username = work email. Give each person a temporary password; they choose their own at first sign-in.' : 'People sign in with their Claude account (same work email)'}</span></div><div class="table-wrap"><table><thead><tr><th>Member</th><th>Role</th><th>Work email (username)</th><th>Status</th>${T.isServer() ? '<th></th>' : ''}</tr></thead><tbody>
-        ${D().users.filter(u => u.active).map(u => `<tr><td>${U.avatar(u.id)}</td><td class="small">${T.ROLES[u.role]}</td><td class="small">${esc(u.email || '—')}</td><td>${u.claudeId || u.linked ? '<span class="pill s-completed">Signed in</span>' : '<span class="pill s-assigned">Not signed in yet</span>'}</td>${T.isServer() ? `<td class="nowrap">${u.email ? `<button class="btn sm" data-setpw="${u.id}">${u.linked ? 'Reset password' : 'Set temporary password'}</button>` : '<span class="small muted">add email first</span>'}</td>` : ''}</tr>`).join('')}
+        ${D().users.filter(u => u.active).map(u => `<tr><td>${U.avatar(u.id)}</td><td class="small">${T.ROLES[u.role]}${u.closePlanner ? ' <span class="pill p-low" title="Month-end Close Planner">Close planner</span>' : ''}</td><td class="small">${esc(u.email || '—')}</td><td>${u.claudeId || u.linked ? '<span class="pill s-completed">Signed in</span>' : '<span class="pill s-assigned">Not signed in yet</span>'}</td>${T.isServer() ? `<td class="nowrap">${u.email ? `<button class="btn sm" data-setpw="${u.id}">${u.linked ? 'Reset password' : 'Set temporary password'}</button>` : '<span class="small muted">add email first</span>'}</td>` : ''}</tr>`).join('')}
       </tbody></table></div></div>` : ''}
       <div class="card" style="padding:0"><div class="card-head" style="padding:14px 16px 0"><h2>Team members &amp; workload</h2><span class="small muted">${rows.length} employee(s)</span></div><div class="table-wrap"><table><thead><tr><th>Employee</th><th>Department</th><th>Manager</th><th>Active</th><th>Overdue</th><th>Critical</th><th>Due today</th><th>In review</th><th>KPI (${range.label})</th><th>Leave / backup</th><th></th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${U.avatar(r.u.id)}<div class="small muted">${T.ROLES[r.u.role]}</div></td><td class="small">${esc(T.deptNames(r.u))}</td><td class="small">${esc(T.userName(r.u.managerId))}</td>
@@ -513,7 +616,7 @@
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const body = {
       users: `<div class="card" style="padding:0"><table><thead><tr><th>Name</th><th>Role</th><th>Department</th><th>Reports to</th><th>Email</th><th>Status</th><th></th></tr></thead><tbody>
-        ${D().users.map(u => `<tr><td>${U.avatar(u.id)}</td><td>${T.ROLES[u.role]}</td><td class="small">${esc(T.deptNames(u))}${u.role === 'manager' ? ' <span class="muted">(runs)</span>' : ''}</td><td class="small">${esc(u.managerId ? T.userName(u.managerId) : '—')}</td><td class="small">${esc(u.email)}</td><td>${u.active ? '<span class="pill s-completed">Active</span>' : '<span class="pill s-cancelled">Inactive</span>'}</td><td><button class="btn sm" data-edit="${u.id}">Edit</button></td></tr>`).join('')}
+        ${D().users.map(u => `<tr><td>${U.avatar(u.id)}</td><td>${T.ROLES[u.role]}${u.closePlanner ? ' <span class="pill p-low" title="Month-end Close Planner">Close planner</span>' : ''}</td><td class="small">${esc(T.deptNames(u))}${u.role === 'manager' ? ' <span class="muted">(runs)</span>' : ''}</td><td class="small">${esc(u.managerId ? T.userName(u.managerId) : '—')}</td><td class="small">${esc(u.email)}</td><td>${u.active ? '<span class="pill s-completed">Active</span>' : '<span class="pill s-cancelled">Inactive</span>'}</td><td><button class="btn sm" data-edit="${u.id}">Edit</button></td></tr>`).join('')}
         </tbody></table></div><div style="margin-top:10px;display:flex;gap:8px"><button class="btn primary" data-edit="">＋ Add team member</button><button class="btn" id="nd-add">＋ Add department</button></div>`,
       kpi: `<div class="card" style="max-width:640px"><h2>KPI weightage</h2><p class="small muted">Must total 100%. Changes apply to all KPI calculations immediately and are audited.</p>
         ${T.KPI_PARAMS.map(p => `<div class="slider-row"><span>${p.label}</span><input type="number" class="input" min="0" max="100" data-w="${p.key}" value="${s.kpiWeights[p.key]}"><span>%</span></div>`).join('')}
@@ -642,11 +745,12 @@
       <label class="field"><span>Role</span><select class="input" id="eu-r" ${self ? 'disabled title="You cannot change your own role"' : ''}>${Object.entries(T.ROLES).map(([k, l]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>${self ? '<span class="small muted">You cannot change your own role.</span>' : ''}</label>
       <label class="field"><span>Departments (tick all that apply)</span><div style="display:flex;gap:4px 14px;flex-wrap:wrap">${depts.map(d => `<label class="check" style="margin:0"><input type="checkbox" data-dept="${d.id}" ${mine.includes(d.id) ? 'checked' : ''}> ${esc(d.name)}</label>`).join('')}</div><span class="small muted" id="eu-dept-hint"></span></label>
       <label class="field"><span>Reports to</span><select class="input" id="eu-m"><option value="">— none —</option>${mgrs.map(m => `<option value="${m.id}" ${u.managerId === m.id ? 'selected' : ''}>${esc(m.name)} (${T.ROLES[m.role]})</option>`).join('')}</select></label>
+      <label class="check" id="eu-cp-wrap"><input type="checkbox" id="eu-cp" ${u.closePlanner ? 'checked' : ''}> <span><b>Month-end Close Planner</b> <span class="small muted">— can add and change close activities, plan and assign each month’s close, and move close due dates. Nothing else changes for this person.</span></span></label>
       ${id && !self ? `<label class="check"><input type="checkbox" id="eu-a" ${u.active ? 'checked' : ''}> Active</label>` : ''}`,
       `<button class="btn" data-close>Cancel</button><button class="btn primary" id="eu-ok">Save</button>`, m => {
         $$('[data-close]', m).forEach(x => x.onclick = U.closeLayer);
         const hint = { employee: 'Sees and works on tasks assigned to them.', manager: 'A Reporting Manager assigns, reviews and approves tasks in every department ticked.', dept_head: 'Sees all departments.', super_admin: 'Sees all departments and manages people, departments and settings.' };
-        const syncRole = () => { $('#eu-dept-hint').textContent = hint[$('#eu-r').value] || ''; };
+        const syncRole = () => { $('#eu-dept-hint').textContent = hint[$('#eu-r').value] || ''; const full = ['super_admin', 'dept_head'].includes($('#eu-r').value); $('#eu-cp-wrap').style.display = full ? 'none' : ''; };
         $('#eu-r').onchange = syncRole; syncRole();
         if (!id) $$('[data-dept]', m).forEach(c => c.onchange = () => { if (!$('#eu-m').value && c.checked) { const mg = deptMgr(c.dataset.dept); if (mg) $('#eu-m').value = mg; } });
         const find = $('#eu-find');
@@ -661,7 +765,7 @@
         }
         $('#eu-ok').onclick = () => {
           const picked = $$('[data-dept]', m).filter(i => i.checked).map(i => i.dataset.dept);
-          const rec = { id: id || undefined, name: $('#eu-n').value.trim(), email: $('#eu-e').value.trim(), role: $('#eu-r').value, depts: picked, deptId: picked[0] || null, managerId: $('#eu-m').value || null, teams: [] };
+          const rec = { id: id || undefined, name: $('#eu-n').value.trim(), email: $('#eu-e').value.trim(), role: $('#eu-r').value, depts: picked, deptId: picked[0] || null, managerId: $('#eu-m').value || null, teams: [], closePlanner: $('#eu-cp').checked };
           if (id) rec.active = self ? true : $('#eu-a').checked;
           if (!id && (T.isServer() || T.isShared()) && !rec.email) return U.toast('Email is required — the person signs in with it.', true);
           if (!id && claudeId) rec.claudeId = claudeId;
@@ -761,7 +865,7 @@
 
   /* ================= MONTH-END CLOSE ================= */
   V.close = (f, me) => {
-    const admin = T.canSeeAll(me);
+    const admin = T.closePlanner(me);
     const now = T.epochToIstParts(Date.now());
     const key = (y, m) => `${y}-${String(m).padStart(2, '0')}`;
     const shift = (y, m, k) => { m += k; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return key(y, m); };
@@ -839,7 +943,7 @@
     if (tab === 'dash') {
       const [py, pm] = period.split('-').map(Number);
       const win = [-5, -4, -3, -2, -1, 0].map(k => shift(py, pm, k));
-      const all = T.visibleTasks(me).filter(t => t.closeRef && win.includes(t.closeRef.period) && t.status !== 'cancelled');
+      const all = D().tasks.filter(t => t.closeRef && win.includes(t.closeRef.period) && t.status !== 'cancelled' && T.canView(me, t));
       const cur = all.filter(t => t.closeRef.period === period);
       const tally = list => {
         const c = { assigned: list.length, on_time: 0, late: 0, overdue: 0, open: 0, delay: 0 };

@@ -68,6 +68,15 @@ Reminders start automatically through the Cron Trigger in `wrangler.jsonc`. No o
 
 Until these are set, reminders appear in the app's 🔔 notification centre, and email and Teams copies are marked "skipped".
 
+### Phones: install as an app
+
+Task360 is installable (a web app with a manifest and service worker, `public/manifest.webmanifest` and `public/sw.js`). No app store is involved:
+- **iPhone (Safari):** open the app address, tap **Share → Add to Home Screen**.
+- **Android (Chrome):** open the app address, tap **⋮ → Install app** (or accept the install prompt).
+- **Windows/Mac (Chrome or Edge):** click the install icon at the right of the address bar.
+
+It opens full-screen with the Task360 icon. Long-press the icon on Android for **My Tasks** and **Approvals for Me** shortcuts. Pages and data always come live from the server; only the app's own styles, scripts and icons are kept on the device, so people see a friendly "You're offline" screen without a connection. Task data is never stored on the phone.
+
 ### Plans and limits
 - **D1** (5 GB) and **R2** (10 GB) free allowances are far more than Task360 needs.
 - The **Workers Free** plan allows 10 ms of CPU time per request. Task360 checks permissions over the whole workspace on each request, so it will outgrow that as tasks accumulate. Use **Workers Paid** (about USD 5 a month; check current pricing) for company use.

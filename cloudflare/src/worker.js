@@ -4,6 +4,7 @@
    optional MS_MAIL_CLIENT_SECRET / TEAMS_WEBHOOK_URL. Variables: APP_URL, MICROSOFT_TENANT_ID,
    MICROSOFT_CLIENT_ID, optional MS_MAIL_CLIENT_ID, MS_SENDER_EMAIL. */
 import { SHELL_HTML } from './gen/client.js';
+import { PWA_HEAD } from './pwa.js';
 import { loadAll, execute, runFollowUps, taskAccess, buildBootstrap, transact } from './data.js';
 import { getActor, createSession, sessionCookie, clearCookie, SESSION_COOKIE, endSession, hashPassword, verifyPassword, passwordProblem,
   tooManyAttempts, recordFailure, clearFailures, microsoftEnabled, microsoftStart, microsoftFinish, timingSafeEqual } from './auth.js';
@@ -35,7 +36,7 @@ async function hub(env, req, actor) {
   const { data } = await loadAll(env.DB);
   const boot = await buildBootstrap(env.DB, data, actor.id);
   const config = { mode: 'server', meId: actor.id, uploadMode: 'direct', initialPassword: !!env.INITIAL_PASSWORD };
-  return html(SHELL_HTML.replace('<!--T360_BOOT-->', `<script>window.T360_CONFIG=${safeJson(config)};window.T360_BOOT=${safeJson(boot)};</script>`), url);
+  return html(SHELL_HTML.replace('</head>', PWA_HEAD + '</head>').replace('<!--T360_BOOT-->', `<script>window.T360_CONFIG=${safeJson(config)};window.T360_BOOT=${safeJson(boot)};</script>`), url);
 }
 
 async function actionRoute(env, req, actor) {

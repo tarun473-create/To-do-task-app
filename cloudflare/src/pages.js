@@ -1,8 +1,9 @@
+import { PWA_HEAD } from './pwa.js';
 /* Server-rendered pages outside the app: sign-in, set password, one-time setup. */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const page = (title, inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Task360</title><link rel="stylesheet" href="/app/css/styles.css">
+${PWA_HEAD}<title>${esc(title)} · Task360</title><link rel="stylesheet" href="/app/css/styles.css">
 <style>body{display:block}.box{max-width:420px;margin:9vh auto;padding:28px}.wide{max-width:560px}.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin:16px 0}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--border)}</style>
 <script>try{var t=localStorage.getItem('task360.theme');if(t)document.documentElement.dataset.theme=t;else if(matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.dataset.theme='dark'}catch(e){}</script>
 </head><body>${inner}</body></html>`;

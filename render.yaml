@@ -1,0 +1,36 @@
+# Render Blueprint: deploys the Ba Ba Black Sheep Clinic app (clinic/ folder).
+# Render dashboard → New → Blueprint → pick this repository.
+services:
+  - type: web
+    name: babablacksheep-clinic
+    runtime: node
+    rootDir: clinic
+    # "starter" keeps the app always on (no cold starts during calls) and allows the disk below,
+    # so bookings survive restarts and redeploys. The free plan has neither.
+    plan: starter
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: clinic-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CLINIC_TZ
+        value: Asia/Kolkata
+      - key: DB_FILE
+        value: /var/data/db.json
+      # Random secret the ElevenLabs tools must send as the X-Api-Key header. Copy it from Render → Environment.
+      - key: AGENT_API_KEY
+        generateValue: true
+      # Asked for when you create the Blueprint.
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ELEVENLABS_AGENT_ID
+        sync: false
+      - key: ELEVENLABS_WEBHOOK_SECRET
+        sync: false

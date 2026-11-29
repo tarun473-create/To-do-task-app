@@ -38,6 +38,21 @@ ElevenLabs calls your tools over the internet, so the app needs a public **https
 - **For testing:** run the app, then expose it with a tunnel, e.g. `ngrok http 3000` or `cloudflared tunnel --url http://localhost:3000`, and use the https URL it prints.
 - **To keep it running:** deploy the `clinic` folder to any Node host (Render, Railway, Fly.io, a VPS). Start command `npm start`. Use a persistent disk for `data/`, otherwise bookings are lost on redeploy.
 
+### Deploy on Render (recommended)
+
+The repository includes a Render Blueprint (`render.yaml` at the repository root).
+
+1. Sign in at [render.com](https://render.com) and connect your GitHub account.
+2. Click **New → Blueprint**, pick this repository, and click **Apply**. Or open https://render.com/deploy?repo=https://github.com/tarun473-create/To-do-task-app
+3. When asked, enter `ADMIN_PASSWORD` (the dashboard login). You can leave `ELEVENLABS_AGENT_ID` and `ELEVENLABS_WEBHOOK_SECRET` empty for now.
+4. Wait for the deploy to finish. Your address will look like `https://babablacksheep-clinic.onrender.com`. Open it and log in with user `reception` and your password.
+5. In Render, open the service → **Environment** and copy the generated `AGENT_API_KEY`. That's the `X-Api-Key` value for every ElevenLabs tool.
+6. The dashboard's **Voice agent** tab now shows the exact tool URLs to paste into ElevenLabs.
+
+The Blueprint uses Render's **Starter** plan (about US$7/month) with a 1 GB disk. That keeps the app always on and the bookings safe. On the free plan the app sleeps after 15 minutes idle (the first call then waits up to a minute for it to wake, and the voice agent may time out), and bookings are wiped on every restart. To try it on the free plan anyway, change `plan: starter` to `plan: free` in `render.yaml` and delete the `disk:` block and the `DB_FILE` line.
+
+Pushing to `main` redeploys automatically.
+
 ## Connect the ElevenLabs voice agent
 
 1. In ElevenLabs, go to **Conversational AI → Agents → Create agent** (blank template).

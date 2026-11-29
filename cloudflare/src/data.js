@@ -62,7 +62,7 @@ export async function buildBootstrap(db, data, actorId) {
   const tasks = d.tasks.filter(t => T.canView(me, t));
   const ids = new Set(tasks.map(t => t.id));
   const admin = me.role === 'super_admin';
-  const users = d.users.map(u => ({ id: u.id, name: u.name, role: u.role, deptId: u.deptId, depts: u.depts || [], managerId: u.managerId, teams: u.teams || [],
+  const users = d.users.map(u => ({ id: u.id, name: u.name, role: u.role, deptId: u.deptId, depts: u.depts || [], managerId: u.managerId, teams: u.teams || [], closePlanner: !!u.closePlanner,
     active: u.active, onLeave: u.onLeave, backupId: u.backupId, linked: admin ? !!u.linked : undefined, email: (admin || u.id === me.id) ? (u.email || '') : '' }));
   const sentKeys = {};
   Object.keys(d.sentKeys || {}).forEach(k => { const m = /^(T360-\d+):/.exec(k); if (m && ids.has(m[1])) sentKeys[k] = d.sentKeys[k]; });

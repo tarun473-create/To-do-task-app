@@ -275,7 +275,7 @@
     const manage = T.canManage(me, t), owner = T.isOwner(me, t);
     const blockers = T.blockedBy(t);
     const actions = [];
-    if (owner && t.status === 'assigned') actions.push(`<button class="btn primary" data-a="ack">✓ Acknowledge</button>`);
+    if (owner && t.status === 'assigned') actions.push(`<button class="btn primary" data-a="ack">✓ Got it (acknowledge)</button>`);
     if ((owner || manage) && ['assigned', 'acknowledged', 'on_hold', 'reopened'].includes(t.status)) actions.push(`<button class="btn" data-a="start">▶ Start / resume</button>`);
     if ((owner || manage) && ['acknowledged', 'in_progress', 'reopened', 'assigned'].includes(t.status)) actions.push(`<button class="btn" data-a="hold">⏸ On hold</button>`);
     const needsApproval = T.hasApprovals(t) && !T.approvalsDone(t);
@@ -308,6 +308,7 @@
     const tabs = ['details', 'comments', 'history', 'ownership'];
     const body = {
       details: `
+        ${(() => { const n = T.nextStep(t, me); return n ? `<div class="next-box ${n.who === 'other' ? 'wait' : ''}"><b>${n.who === 'other' ? '⏳ Where it is' : '👉 What to do next'}</b><div>${esc(n.text)}</div></div>` : ''; })()}
         ${T.isOverdue(t) ? `<div class="alert danger">Overdue by ${T.rel(t.dueAt).replace(' ago', '')} (${T.overdueDays(t)} working day(s)). Status retained: ${T.statusLabel(t.status)}.</div>` : ''}
         ${T.openDelegations(t).length ? `<div class="alert info">⤷ You${owner ? '' : ' (the assignee)'} delegated this work to ${T.openDelegations(t).map(b => `<a href="#" data-open="${b.id}">${esc(T.userName(b.ownerId))} (${b.id})</a>`).join(', ')}. It can be marked done once their work is done and checked.</div>` : ''}
         ${blockers.filter(b => b.parentId !== t.id).length ? `<div class="alert warn">⛓ Blocked by ${blockers.filter(b => b.parentId !== t.id).map(b => `<a href="#" data-open="${b.id}">${b.id}</a> (${esc(T.userName(b.ownerId))} — bottleneck)`).join(', ')}</div>` : ''}

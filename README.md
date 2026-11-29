@@ -53,6 +53,20 @@ Only the **Super Admin** sees every task. Everyone else (Reporting Managers and 
 
 Someone in a delegation chain can still open the other steps of that chain from the task, but those steps don't appear in their dashboard. The Team, KPI and Follow-up pages list only the person and their reportees. A Reporting Manager can still assign tasks to employees in their departments; those tasks then show as tasks they gave.
 
+## Month-end Close Planner
+
+The Super Admin can give anyone the extra **Month-end Close Planner** access (Team & Workload → Edit → tick *Month-end Close Planner*). Their role is unchanged; they additionally can:
+- add and edit close activities, including the Excel upload (**Activities** tab);
+- plan and assign any month's close to anyone, choosing assigner, owner, approver and due dates (**Plan & assign** tab);
+- move due dates of month-end close tasks (only close tasks);
+- see every close task on the Month-end Close tracker and dashboard (close tasks don't appear in their other dashboards).
+
+They cannot create ordinary tasks, change other tasks' deadlines or manage people. Granting and removing the access is recorded in the audit trail.
+
+## My Work (simple view for team members)
+
+Employees land on **My Work**: a greeting, four counters (open, late, due today, score this month) and their tasks grouped as *New for you*, *Late*, *Sent back to you*, *Due today*, *Due in the next 7 days*, *Later* and *With someone else*. Each card says in plain words what to do next, with one button (**Got it**, **Start**, **Mark done**, **Send for approval**). The menu for employees is short: My Work, My Tasks, Approvals for Me (when they approve or review), Calendar, My Performance and Month-end Close (when they have close work). Every task also shows a **What to do next** box at the top. Managers and admins have **My Work** at the top of their full menu.
+
 ## Delegation chain and self-assigned tasks
 
 - **Delegate:** whoever a task is assigned to (any role) can pass the work on to anyone with **⤷ Delegate**, with their own due date and instructions. That person can delegate again (up to 10 hand-offs).
